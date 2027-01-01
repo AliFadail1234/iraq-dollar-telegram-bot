@@ -1,0 +1,66 @@
+{
+  "repo_name": "iraq-dollar-telegram-bot",
+  "source_url": "https://iraqsm.com/fx?hl=ar-SA",
+  "custom_api_url": "",
+  "css_selector": "",
+  "scraper_mode": "smart",
+  "timezone": "Asia/Baghdad",
+  "schedule": {
+    "morning_local": "09:00",
+    "evening_local": "19:00",
+    "morning_cron_utc": "0 6 * * *",
+    "evening_cron_utc": "0 16 * * *"
+  },
+  "include_both_buy_sell": true,
+  "track_changes": true,
+  "send_on_error": true,
+  "show_source_link": true,
+  "silent_night_post": false,
+  "message_title": "نشرة سعر صرف الدولار مقابل الدينار العراقي",
+  "message_template": "<b>{title}</b>\n{period} · {date} · الساعة {time}\n\n{rates_block}\n\n{change_summary}\n{footer}",
+  "message_footer": "الأسعار لكل 100 دولار أمريكي · المصدر: iraqsm.com",
+  "markets": [
+    {
+      "id": "baghdad",
+      "label": "بغداد (بورصة الكفاح)",
+      "keywords": ["بغداد", "الكفاح", "الحارثية", "baghdad", "kifah", "alkifah"],
+      "enabled": true,
+      "is_official": false
+    },
+    {
+      "id": "erbil",
+      "label": "أربيل",
+      "keywords": ["أربيل", "اربيل", "erbil"],
+      "enabled": true,
+      "is_official": false
+    },
+    {
+      "id": "basra",
+      "label": "البصرة",
+      "keywords": ["البصرة", "بصرة", "بصره", "basra"],
+      "enabled": true,
+      "is_official": false
+    },
+    {
+      "id": "sulaymaniyah",
+      "label": "السليمانية",
+      "keywords": ["السليمانية", "سليمانية", "سليمانيه", "sulaymaniyah", "slemani"],
+      "enabled": true,
+      "is_official": false
+    },
+    {
+      "id": "najaf",
+      "label": "النجف",
+      "keywords": ["النجف", "نجف", "najaf"],
+      "enabled": true,
+      "is_official": false
+    },
+    {
+      "id": "official",
+      "label": "السعر الرسمي (البنك المركزي)",
+      "keywords": ["الرسمي", "المركزي", "official", "cbi", "central bank"],
+      "enabled": true,
+      "is_official": true
+    }
+  ]
+}

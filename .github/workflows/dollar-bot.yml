@@ -1,0 +1,88 @@
+name: نشر أسعار الدولار على تليجرام
+
+on:
+  schedule:
+    - cron: '0 6 * * *'   # النشرة الصباحية: 09:00 صباحاً بتوقيت بغداد (06:00 UTC)
+    - cron: '0 16 * * *'  # النشرة المسائية: 07:00 مساءً بتوقيت بغداد (16:00 UTC)
+  workflow_dispatch:      # يتيح التشغيل اليدوي الفوري من تبويب Actions
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dollar-telegram-bot
+  cancel-in-progress: false
+
+jobs:
+  publish-rates:
+    name: جلب الأسعار وإرسال النشرة
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: سحب ملفات المستودع
+        uses: actions/checkout@v4
+
+      - name: إعداد Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: bot/requirements.txt
+
+      - name: تثبيت المكتبات المطلوبة
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r bot/requirements.txt
+
+      - name: حفظ نسخة مؤقتة لمتصفح Playwright
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('bot/requirements.txt') }}
+
+      - name: تثبيت متصفح Chromium لقراءة التحديثات المباشرة
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: |
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: تثبيت مكتبات النظام لمتصفح Chromium
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: playwright install-deps chromium
+
+      - name: استعادة آخر نشرة أسعار للمقارنة
+        uses: actions/cache/restore@v4
+        with:
+          path: bot/state/last_rates.json
+          key: dollar-rates-state-${{ github.run_id }}
+          restore-keys: |
+            dollar-rates-state-
+
+      - name: تشغيل البوت ونشر النشرة على تليجرام
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SOURCE_URL: ${{ secrets.CUSTOM_SOURCE_URL }}
+          CUSTOM_API_URL: ${{ secrets.CUSTOM_API_URL }}
+          DRY_RUN: "false"
+        run: python -m bot.main
+
+      - name: حفظ الأسعار الحالية للمقارنة في النشرة القادمة
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: bot/state/last_rates.json
+          key: dollar-rates-state-${{ github.run_id }}
+
+      - name: رفع ملفات التشخيص عند تعذر الاستخراج
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scraper-debug
+          path: |
+            debug_page.html
+            debug_screenshot.png
+          if-no-files-found: ignore
+          retention-days: 3
