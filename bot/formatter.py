@@ -1,5 +1,5 @@
 """
-تنسيق رسالة التليجرام العربية بصيغة HTML مع حساب الفارق عن النشرة السابقة.
+تنسيق رسالة التليجرام العربية المطابقة تماماً للقالب المطلوب.
 """
 
 from __future__ import annotations
@@ -46,13 +46,13 @@ def format_number(value: int | None) -> str:
 def format_arabic_time(now: datetime) -> str:
     period = "صباحاً" if now.hour < 12 else "مساءً"
     h12 = now.hour % 12 or 12
-    return f"{h12:02d}:{now.minute:02d} {period}"
+    return f"{h12}:{now.minute:02d} {period}"
 
 
 def format_arabic_date(now: datetime) -> str:
     day_name = ARABIC_DAYS[now.weekday()]
     month_name = ARABIC_MONTHS[now.month]
-    return f"{day_name}، {now.day} {month_name} {now.year}"
+    return f"{day_name} | {now.day} {month_name} {now.year}"
 
 
 def build_change_arrow(current: int | None, previous: int | None) -> str:
@@ -63,7 +63,7 @@ def build_change_arrow(current: int | None, previous: int | None) -> str:
         return f" ▲ (+{diff:,})"
     if diff < 0:
         return f" ▼ ({diff:,})"
-    return " — (مستقر)"
+    return " —"
 
 
 def format_telegram_message(
@@ -75,21 +75,25 @@ def format_telegram_message(
 ) -> tuple[str, bool]:
     tz_name = config.get("timezone", "Asia/Baghdad")
     now = datetime.now(ZoneInfo(tz_name))
-    period_label = "النشرة الصباحية" if now.hour < 12 else "النشرة المسائية"
+    period_label = "التحديث الصباحي" if now.hour < 12 else "التحديث المسائي"
     is_silent = bool(config.get("silent_night_post", False)) and now.hour >= 18
 
-    include_both = bool(config.get("include_both_buy_sell", True))
-    track_changes = bool(config.get("track_changes", True))
-    show_source_link = bool(config.get("show_source_link", True))
+    track_changes = bool(config.get("track_changes", False))
+    show_source_link = bool(config.get("show_source_link", False))
 
-    lines: list[str] = []
+    local_blocks: list[str] = []
+    official_value: int | None = None
     change_notes: list[str] = []
 
     for rate in rates:
+        if rate.is_official:
+            official_value = rate.sell if rate.sell is not None else rate.buy
+            continue
+
         prev = (previous_rates or {}).get(rate.market_id, {})
         prev_sell = prev.get("sell")
         arrow = ""
-        if track_changes and not rate.is_official and isinstance(prev_sell, int):
+        if track_changes and isinstance(prev_sell, int):
             arrow = build_change_arrow(rate.sell, prev_sell)
             diff = (rate.sell or 0) - prev_sell
             if diff != 0 and rate.market_id == "baghdad":
@@ -97,15 +101,17 @@ def format_telegram_message(
                 change_notes.append(f"{direction} {abs(diff):,} د.ع في بغداد")
 
         label = html.escape(rate.label)
-        if include_both and not rate.is_official and rate.buy is not None and rate.sell is not None:
-            lines.append(
-                f"• {label}\n  الشراء: <code>{format_number(rate.buy)}</code> | البيع: <code>{format_number(rate.sell)}</code> د.ع{arrow}"
-            )
-        else:
-            value = rate.sell if rate.sell is not None else rate.buy
-            lines.append(f"• {label}: <code>{format_number(value)}</code> د.ع{arrow}")
+        buy_text = format_number(rate.buy if rate.buy is not None else rate.sell)
+        sell_text = format_number(rate.sell if rate.sell is not None else rate.buy)
+        local_blocks.append(
+            f"🏙️ <b>{label}</b>\n"
+            f"🔹 الشراء: <code>{buy_text}</code> د.ع\n"
+            f"🔹 البيع: <code>{sell_text}</code> د.ع{arrow}"
+        )
 
-    rates_block = "\n".join(lines)
+    rates_block = "\n\n".join(local_blocks) if local_blocks else "لا توجد أسعار متاحة حالياً."
+    official_text = f"<code>{format_number(official_value)}</code>"
+
     if change_notes:
         change_summary = "التغيّر مقارنة بالنشرة السابقة: " + "، ".join(change_notes) + "."
     elif track_changes and previous_rates:
@@ -114,25 +120,42 @@ def format_telegram_message(
         change_summary = ""
 
     resolved_url = source_link or config.get("source_url", "https://iraqsm.com/fx?hl=ar-SA")
-    resolved_label = source_label or "المصدر"
-    base_footer = config.get("message_footer", "الأسعار لكل 100 دولار أمريكي")
-    footer_text = html.escape(f"{base_footer} · {resolved_label}")
+    footer_base = html.escape(config.get("message_footer", "الأسعار أعلاه لكل 100 دولار أمريكي.\n📢 تابعونا لمعرفة آخر تحديثات أسعار صرف الدولار في العراق."))
     if show_source_link:
-        footer_text = f'{footer_text}\n<a href="{html.escape(resolved_url)}">عرض الأسعار المباشرة</a>'.strip()
+        resolved_label = html.escape(source_label or "المصدر")
+        footer_text = f'{footer_base}\n<a href="{html.escape(resolved_url)}">{resolved_label}</a>'
+    else:
+        footer_text = footer_base
 
-    template = config.get(
-        "message_template",
-        "<b>{title}</b>\n{period} · {date} · الساعة {time}\n\n{rates_block}\n\n{change_summary}\n{footer}",
+    channel_handle = html.escape(config.get("channel_handle", "@yt_ab3"))
+
+    default_template = (
+        "💵 <b>{title}</b>\n"
+        "📅 {date}\n"
+        "🕚 {period} | {time}\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "📍 <b>أسعار البورصات المحلية</b>\n\n"
+        "{rates_block}\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🏦 <b>السعر الرسمي – البنك المركزي العراقي</b>\n"
+        "💰 {official_rate} دينار لكل 100 دولار\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "📊 {footer}\n"
+        "{channel_handle}"
     )
 
+    template = config.get("message_template", default_template)
+
     message = (
-        template.replace("{title}", html.escape(config.get("message_title", "سعر صرف الدولار")))
+        template.replace("{title}", html.escape(config.get("message_title", "نشرة أسعار صرف الدولار مقابل الدينار العراقي")))
         .replace("{period}", period_label)
         .replace("{date}", format_arabic_date(now))
         .replace("{time}", format_arabic_time(now))
         .replace("{rates_block}", rates_block)
+        .replace("{official_rate}", official_text)
         .replace("{change_summary}", change_summary)
         .replace("{footer}", footer_text)
+        .replace("{channel_handle}", channel_handle)
         .replace("{source_url}", html.escape(resolved_url))
     )
 

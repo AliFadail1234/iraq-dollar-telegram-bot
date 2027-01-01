@@ -76,62 +76,68 @@ export const TIMEZONES: TimezoneOption[] = [
 export const DEFAULT_MARKETS: MarketOption[] = [
   {
     id: 'baghdad',
-    label: 'بغداد (بورصة الكفاح)',
+    label: 'بغداد – بورصة الكفاح',
     keywords: ['بغداد', 'الكفاح', 'الحارثية', 'baghdad', 'kifah', 'alkifah'],
     enabled: true,
-    sampleBuy: '150,250',
-    sampleSell: '151,250',
+    sampleBuy: '168,350',
+    sampleSell: '168,400',
   },
   {
     id: 'erbil',
     label: 'أربيل',
     keywords: ['أربيل', 'اربيل', 'erbil'],
     enabled: true,
-    sampleBuy: '150,400',
-    sampleSell: '151,400',
+    sampleBuy: '168,450',
+    sampleSell: '168,500',
   },
   {
     id: 'basra',
     label: 'البصرة',
     keywords: ['البصرة', 'بصرة', 'بصره', 'basra'],
     enabled: true,
-    sampleBuy: '150,500',
-    sampleSell: '151,500',
+    sampleBuy: '168,350',
+    sampleSell: '168,450',
   },
   {
     id: 'sulaymaniyah',
     label: 'السليمانية',
     keywords: ['السليمانية', 'سليمانية', 'سليمانيه', 'sulaymaniyah', 'slemani'],
     enabled: true,
-    sampleBuy: '150,450',
-    sampleSell: '151,450',
+    sampleBuy: '168,500',
+    sampleSell: '168,550',
   },
   {
     id: 'najaf',
     label: 'النجف',
     keywords: ['النجف', 'نجف', 'najaf'],
-    enabled: true,
-    sampleBuy: '150,350',
-    sampleSell: '151,350',
+    enabled: false,
+    sampleBuy: '168,350',
+    sampleSell: '168,450',
   },
   {
     id: 'official',
-    label: 'السعر الرسمي (البنك المركزي)',
+    label: 'السعر الرسمي – البنك المركزي العراقي',
     keywords: ['الرسمي', 'المركزي', 'official', 'cbi', 'central bank'],
     enabled: true,
-    sampleBuy: '131,000',
-    sampleSell: '132,000',
+    sampleBuy: '152,000',
+    sampleSell: '152,000',
     isOfficial: true,
   },
 ];
 
-export const DEFAULT_TEMPLATE = `<b>{title}</b>
-{period} · {date} · الساعة {time}
+export const DEFAULT_TEMPLATE = `💵 <b>{title}</b>
+📅 {date}
+🕚 {period} | {time}
+━━━━━━━━━━━━━━━━━━
+📍 <b>أسعار البورصات المحلية</b>
 
 {rates_block}
-
-{change_summary}
-{footer}`;
+━━━━━━━━━━━━━━━━━━
+🏦 <b>السعر الرسمي – البنك المركزي العراقي</b>
+💰 {official_rate} دينار لكل 100 دولار
+━━━━━━━━━━━━━━━━━━
+📊 {footer}
+@yt_ab3`;
 
 export const DEFAULT_CONFIG: BotConfig = {
   repoName: 'iraq-dollar-telegram-bot',
@@ -143,22 +149,23 @@ export const DEFAULT_CONFIG: BotConfig = {
   morningTime: '09:00',
   eveningTime: '19:00',
   includeBothBuySell: true,
-  trackChanges: true,
+  trackChanges: false,
   sendOnError: true,
-  showSourceLink: true,
+  showSourceLink: false,
   silentNightPost: false,
-  messageTitle: 'نشرة سعر صرف الدولار مقابل الدينار العراقي',
+  messageTitle: 'نشرة أسعار صرف الدولار مقابل الدينار العراقي',
   messageTemplate: DEFAULT_TEMPLATE,
-  messageFooter: 'الأسعار لكل 100 دولار أمريكي · المصدر: iraqsm.com',
+  messageFooter: 'الأسعار أعلاه لكل 100 دولار أمريكي.\n📢 تابعونا لمعرفة آخر تحديثات أسعار صرف الدولار في العراق.',
   markets: DEFAULT_MARKETS,
 };
 
 export const TEMPLATE_VARIABLES = [
   { token: '{title}', label: 'العنوان' },
-  { token: '{period}', label: 'الفترة (صباحاً/مساءً)' },
+  { token: '{period}', label: 'الفترة (صباحي/مسائي)' },
   { token: '{date}', label: 'التاريخ' },
   { token: '{time}', label: 'الوقت' },
-  { token: '{rates_block}', label: 'جدول الأسعار' },
+  { token: '{rates_block}', label: 'البورصات المحلية' },
+  { token: '{official_rate}', label: 'السعر الرسمي' },
   { token: '{change_summary}', label: 'التغيّر عن النشرة السابقة' },
   { token: '{footer}', label: 'التذييل' },
   { token: '{source_url}', label: 'رابط المصدر' },

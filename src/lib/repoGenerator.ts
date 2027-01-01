@@ -6,31 +6,31 @@ export function renderPreviewMessage(
   period: 'morning' | 'evening'
 ): string {
   const localTime = period === 'morning' ? config.morningTime : config.eveningTime;
-  const periodLabel = period === 'morning' ? 'النشرة الصباحية' : 'النشرة المسائية';
+  const periodLabel = period === 'morning' ? 'التحديث الصباحي' : 'التحديث المسائي';
   const formattedTime = formatArabic12Hour(localTime);
-  const sampleDate = 'الجمعة، 1 يناير 2027';
+  const sampleDate = 'الجمعة | 1 يناير 2027';
 
   const enabledMarkets = config.markets.filter((m) => m.enabled);
-  const rateLines = enabledMarkets.map((m) => {
-    const buyVal = period === 'evening' && !m.isOfficial ? bumpSample(m.sampleBuy, 250) : m.sampleBuy;
-    const sellVal = period === 'evening' && !m.isOfficial ? bumpSample(m.sampleSell, 250) : m.sampleSell;
-    const arrow = config.trackChanges && period === 'evening' && !m.isOfficial ? ' ▲' : config.trackChanges && period === 'morning' && !m.isOfficial ? ' —' : '';
+  const officialMarket = enabledMarkets.find((m) => m.isOfficial);
+  const localMarkets = enabledMarkets.filter((m) => !m.isOfficial);
 
-    if (config.includeBothBuySell && !m.isOfficial) {
-      return `• ${m.label}\n  الشراء: <code>${buyVal}</code> | البيع: <code>${sellVal}</code> د.ع${arrow}`;
-    }
-    return `• ${m.label}: <code>${sellVal}</code> د.ع${arrow}`;
+  const rateLines = localMarkets.map((m) => {
+    const buyVal = period === 'evening' ? bumpSample(m.sampleBuy, 0) : m.sampleBuy;
+    const sellVal = period === 'evening' ? bumpSample(m.sampleSell, 0) : m.sampleSell;
+    return `🏙️ <b>${escapeHtml(m.label)}</b>\n🔹 الشراء: <code>${buyVal}</code> د.ع\n🔹 البيع: <code>${sellVal}</code> د.ع`;
   });
 
   const ratesBlock =
     rateLines.length > 0
-      ? rateLines.join('\n')
-      : '• لم يتم تفعيل أي سوق بعد.';
+      ? rateLines.join('\n\n')
+      : 'لا توجد أسواق مفعّلة حالياً.';
+
+  const officialRateText = `<code>${officialMarket ? officialMarket.sampleSell : '152,000'}</code>`;
 
   const changeSummary = config.trackChanges
     ? period === 'evening'
-      ? 'التغيّر مقارنة بالنشرة الصباحية: ارتفاع طفيف (+250 د.ع في بغداد).'
-      : 'التغيّر مقارنة بالنشرة السابقة: استقرار نسبي في معظم البورصات.'
+      ? 'التغيّر مقارنة بالنشرة السابقة: استقرار نسبي في معظم البورصات.'
+      : 'التغيّر مقارنة بالنشرة السابقة: استقرار في الأسعار.'
     : '';
 
   const footerText = config.showSourceLink
@@ -43,11 +43,12 @@ export function renderPreviewMessage(
     .replaceAll('{date}', sampleDate)
     .replaceAll('{time}', formattedTime)
     .replaceAll('{rates_block}', ratesBlock)
+    .replaceAll('{official_rate}', officialRateText)
     .replaceAll('{change_summary}', changeSummary)
     .replaceAll('{footer}', footerText)
+    .replaceAll('{channel_handle}', '@yt_ab3')
     .replaceAll('{source_url}', escapeHtml(config.sourceUrl));
 
-  // Collapse 3+ consecutive blank lines cleanly
   output = output.replace(/\n{3,}/g, '\n\n').trim();
   return output;
 }

@@ -14,17 +14,18 @@
     "evening_cron_utc": "0 16 * * *"
   },
   "include_both_buy_sell": true,
-  "track_changes": true,
+  "track_changes": false,
   "send_on_error": true,
-  "show_source_link": true,
+  "show_source_link": false,
   "silent_night_post": false,
-  "message_title": "نشرة سعر صرف الدولار مقابل الدينار العراقي",
-  "message_template": "<b>{title}</b>\n{period} · {date} · الساعة {time}\n\n{rates_block}\n\n{change_summary}\n{footer}",
-  "message_footer": "الأسعار لكل 100 دولار أمريكي",
+  "channel_handle": "@yt_ab3",
+  "message_title": "نشرة أسعار صرف الدولار مقابل الدينار العراقي",
+  "message_template": "💵 <b>{title}</b>\n📅 {date}\n🕚 {period} | {time}\n━━━━━━━━━━━━━━━━━━\n📍 <b>أسعار البورصات المحلية</b>\n\n{rates_block}\n━━━━━━━━━━━━━━━━━━\n🏦 <b>السعر الرسمي – البنك المركزي العراقي</b>\n💰 {official_rate} دينار لكل 100 دولار\n━━━━━━━━━━━━━━━━━━\n📊 {footer}\n{channel_handle}",
+  "message_footer": "الأسعار أعلاه لكل 100 دولار أمريكي.\n📢 تابعونا لمعرفة آخر تحديثات أسعار صرف الدولار في العراق.",
   "markets": [
     {
       "id": "baghdad",
-      "label": "بغداد (بورصة الكفاح)",
+      "label": "بغداد – بورصة الكفاح",
       "keywords": ["بغداد", "الكفاح", "الحارثية", "baghdad", "kifah", "alkifah"],
       "enabled": true,
       "is_official": false
@@ -54,12 +55,12 @@
       "id": "najaf",
       "label": "النجف",
       "keywords": ["النجف", "نجف", "najaf"],
-      "enabled": true,
+      "enabled": false,
       "is_official": false
     },
     {
       "id": "official",
-      "label": "السعر الرسمي (البنك المركزي)",
+      "label": "السعر الرسمي – البنك المركزي العراقي",
       "keywords": ["الرسمي", "المركزي", "official", "cbi", "central bank"],
       "enabled": true,
       "is_official": true
