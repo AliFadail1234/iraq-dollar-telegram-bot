@@ -62,11 +62,17 @@ def main() -> int:
         return 1
 
     try:
-        rates = scrape_dollar_rates(config)
-        logger.info("تم استخراج %d سوق/سعر بنجاح.", len(rates))
+        rates, source_label, source_link = scrape_dollar_rates(config)
+        logger.info("تم استخراج %d سوق/سعر بنجاح من %s.", len(rates), source_label)
 
         previous_rates = load_previous_rates() if config.get("track_changes", True) else {}
-        message, is_silent = format_telegram_message(rates, config, previous_rates)
+        message, is_silent = format_telegram_message(
+            rates,
+            config,
+            previous_rates,
+            source_label=source_label,
+            source_link=source_link,
+        )
 
         if dry_run:
             print("=== DRY RUN PREVIEW ===")

@@ -1,6 +1,8 @@
 {
   "repo_name": "iraq-dollar-telegram-bot",
   "source_url": "https://iraqsm.com/fx?hl=ar-SA",
+  "iraqsm_api_url": "https://iraqsm.com/api/v1/fx",
+  "fallback_url": "https://pashadollar.com/dollar",
   "custom_api_url": "",
   "css_selector": "",
   "scraper_mode": "smart",
@@ -18,7 +20,7 @@
   "silent_night_post": false,
   "message_title": "نشرة سعر صرف الدولار مقابل الدينار العراقي",
   "message_template": "<b>{title}</b>\n{period} · {date} · الساعة {time}\n\n{rates_block}\n\n{change_summary}\n{footer}",
-  "message_footer": "الأسعار لكل 100 دولار أمريكي · المصدر: iraqsm.com",
+  "message_footer": "الأسعار لكل 100 دولار أمريكي",
   "markets": [
     {
       "id": "baghdad",

@@ -1,6 +1,10 @@
 """
 مستخرج أسعار صرف الدولار مقابل الدينار العراقي.
-المصدر الافتراضي: https://iraqsm.com/fx?hl=ar-SA
+يدعم:
+1. واجهة iraqsm.com الرسمية (/api/v1/fx) عند إضافة السر IRAQSM_API_KEY.
+2. رابط API مخصص (CUSTOM_API_URL) إن وجد.
+3. سحب HTML المباشر من المصدر الأساسي مع اكتشاف حجب Cloudflare فورياً.
+4. مصدر احتياطي حيّ ومفتوح بدون Cloudflare (pashadollar.com/dollar) لكل المحافظات + السعر الرسمي.
 """
 
 from __future__ import annotations
@@ -49,8 +53,18 @@ def normalize_digits(text: str) -> str:
     return text.translate(ARABIC_DIGITS_MAP)
 
 
+def is_cloudflare_challenge(response: requests.Response) -> bool:
+    if response.headers.get("cf-mitigated", "").lower() == "challenge":
+        return True
+    if response.status_code in (403, 503):
+        snippet = response.text[:1500].lower()
+        if "just a moment" in snippet or "challenge-platform" in snippet or "cf_chl_opt" in snippet:
+            return True
+    return False
+
+
 def parse_rate_number(raw: str) -> int | None:
-    cleaned = normalize_digits(raw)
+    cleaned = normalize_digits(str(raw))
     cleaned = re.sub(r"[^\d.]", "", cleaned)
     if not cleaned:
         return None
@@ -95,9 +109,9 @@ def _extract_from_json_recursive(obj: Any, markets: list[dict[str, Any]]) -> dic
                 if isinstance(val, (int, float, str)):
                     parsed = parse_rate_number(str(val))
                     if parsed is not None:
-                        if any(tag in k for tag in ("buy", "bid", "شراء")):
+                        if any(tag in k for tag in ("buy", "bid", "شراء", "طلب")):
                             nums_buy = parsed
-                        elif any(tag in k for tag in ("sell", "ask", "بيع", "rate", "price", "value", "سعر")):
+                        elif any(tag in k for tag in ("sell", "ask", "بيع", "عرض", "rate", "price", "value", "سعر")):
                             nums_sell = parsed
 
             if nums_buy is not None or nums_sell is not None:
@@ -144,12 +158,8 @@ def _extract_from_text_lines(text: str, markets: list[dict[str, Any]]) -> dict[s
             if not prices:
                 continue
 
-            if len(prices) >= 2:
-                low_p, high_p = min(prices[0], prices[1]), max(prices[0], prices[1])
-                if high_p - low_p <= 5_000:
-                    buy_val, sell_val = low_p, high_p
-                else:
-                    buy_val, sell_val = prices[0], prices[0]
+            if len(prices) >= 2 and abs(prices[0] - prices[1]) <= 5_000:
+                buy_val, sell_val = min(prices[0], prices[1]), max(prices[0], prices[1])
             else:
                 buy_val = sell_val = prices[0]
 
@@ -164,19 +174,113 @@ def _extract_from_text_lines(text: str, markets: list[dict[str, Any]]) -> dict[s
     return found
 
 
-def _extract_from_css_selector(soup: BeautifulSoup, selector: str, markets: list[dict[str, Any]]) -> dict[str, MarketRate]:
-    if not selector:
-        return {}
-    elements = soup.select(selector)
-    if not elements:
-        return {}
-    combined_text = "\n".join(el.get_text(" ", strip=True) for el in elements)
-    return _extract_from_text_lines(combined_text, markets)
+def _extract_pashadollar_table(html: str, markets: list[dict[str, Any]]) -> dict[str, MarketRate]:
+    """
+    محلل دقيق لجدول https://pashadollar.com/dollar:
+    أعمدة الجدول: المحافظة | عرض (بيع) | طلب (شراء)
+    كما يستخرج السعر الرسمي للبنك المركزي العراقي من نفس الصفحة.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    found: dict[str, MarketRate] = {}
+
+    for tr in soup.find_all("tr"):
+        cells = [normalize_digits(c.get_text(" ", strip=True)) for c in tr.find_all(["td", "th"])]
+        if len(cells) < 2:
+            continue
+        name = cells[0].lower()
+        nums: list[int] = []
+        for cell in cells[1:3]:
+            val = parse_rate_number(cell)
+            if val is not None:
+                nums.append(val)
+        if not nums:
+            continue
+
+        for m in markets:
+            if m["id"] in found or m.get("is_official"):
+                continue
+            if any(kw.lower() in name for kw in m["keywords"]):
+                if len(nums) >= 2:
+                    # في جدول pashadollar: العمود الأول (عرض/بيع)، العمود الثاني (طلب/شراء)
+                    sell_val = max(nums[0], nums[1])
+                    buy_val = min(nums[0], nums[1])
+                else:
+                    sell_val = buy_val = nums[0]
+                found[m["id"]] = MarketRate(
+                    market_id=m["id"],
+                    label=m["label"],
+                    buy=buy_val,
+                    sell=sell_val,
+                    is_official=False,
+                )
+                break
+
+    # استخراج السعر الرسمي للبنك المركزي العراقي (يعمل مع النص أو JSON-LD أو صيغة للبنك المركزي)
+    official_market = next((m for m in markets if m.get("is_official")), None)
+    if official_market and official_market["id"] not in found:
+        normalized_html = normalize_digits(html)
+        match = re.search(r"المركزي العراقي[^0-9]{0,25}(\d{3}[,.]\d{3})", normalized_html)
+        if match:
+            official_val = parse_rate_number(match.group(1))
+            if official_val is not None:
+                found[official_market["id"]] = MarketRate(
+                    market_id=official_market["id"],
+                    label=official_market["label"],
+                    buy=official_val,
+                    sell=official_val,
+                    is_official=True,
+                )
+
+    return found
+
+
+def fetch_from_iraqsm_api(api_url: str, api_key: str, markets: list[dict[str, Any]]) -> list[MarketRate]:
+    logger.info("Fetching official iraqsm.com API: %s", api_url)
+    headers = {
+        **HEADERS,
+        "Accept": "application/json",
+        "Authorization": f"Bearer {api_key}",
+        "X-API-Key": api_key,
+    }
+    resp = requests.get(api_url, headers=headers, timeout=20)
+    resp.raise_for_status()
+    data = resp.json()
+    found = _extract_from_json_recursive(data, markets)
+
+    # دعم الهيكل البسيط في حال أعادت الـ API قيماً مسطحة مثل baghdad/buy/sell/official
+    if not found and isinstance(data, dict):
+        inner = data.get("data", data)
+        if isinstance(inner, dict):
+            flat_sell = parse_rate_number(str(inner.get("sell") or inner.get("market") or inner.get("parallel") or ""))
+            flat_buy = parse_rate_number(str(inner.get("buy") or flat_sell or ""))
+            flat_official = parse_rate_number(str(inner.get("official") or inner.get("cbi") or ""))
+            baghdad = next((m for m in markets if m["id"] == "baghdad"), None)
+            if baghdad and (flat_sell or flat_buy):
+                found["baghdad"] = MarketRate(
+                    market_id="baghdad",
+                    label=baghdad["label"],
+                    buy=flat_buy or flat_sell,
+                    sell=flat_sell or flat_buy,
+                    is_official=False,
+                )
+            official = next((m for m in markets if m.get("is_official")), None)
+            if official and flat_official:
+                found[official["id"]] = MarketRate(
+                    market_id=official["id"],
+                    label=official["label"],
+                    buy=flat_official,
+                    sell=flat_official,
+                    is_official=True,
+                )
+
+    return [found[m["id"]] for m in markets if m["id"] in found]
 
 
 def fetch_from_api(api_url: str, markets: list[dict[str, Any]]) -> list[MarketRate]:
     logger.info("Fetching direct API endpoint: %s", api_url)
     resp = requests.get(api_url, headers=HEADERS, timeout=20)
+    if is_cloudflare_challenge(resp):
+        raise RuntimeError("API محمي بتحدي Cloudflare.")
     resp.raise_for_status()
     data = resp.json()
     found = _extract_from_json_recursive(data, markets)
@@ -185,15 +289,25 @@ def fetch_from_api(api_url: str, markets: list[dict[str, Any]]) -> list[MarketRa
 
 def fetch_from_http(url: str, markets: list[dict[str, Any]], css_selector: str = "") -> list[MarketRate]:
     logger.info("Fetching HTML via HTTP: %s", url)
-    resp = requests.get(url, headers=HEADERS, timeout=25)
+    resp = requests.get(url, headers=HEADERS, timeout=20)
+    if is_cloudflare_challenge(resp):
+        raise RuntimeError(f"الموقع {url} محمي بتحدي Cloudflare أمام خوادم GitHub Actions.")
     resp.raise_for_status()
     html = resp.text
-    soup = BeautifulSoup(html, "lxml")
+    soup = BeautifulSoup(html, "html.parser")
 
     found: dict[str, MarketRate] = {}
 
+    if "pashadollar.com" in url:
+        found.update(_extract_pashadollar_table(html, markets))
+        if found:
+            return [found[m["id"]] for m in markets if m["id"] in found]
+
     if css_selector:
-        found.update(_extract_from_css_selector(soup, css_selector, markets))
+        elements = soup.select(css_selector)
+        if elements:
+            combined_text = "\n".join(el.get_text(" ", strip=True) for el in elements)
+            found.update(_extract_from_text_lines(combined_text, markets))
 
     next_script = soup.find("script", id="__NEXT_DATA__")
     if next_script and next_script.string:
@@ -221,191 +335,58 @@ def fetch_from_http(url: str, markets: list[dict[str, Any]], css_selector: str =
     return [found[m["id"]] for m in markets if m["id"] in found]
 
 
-def _try_parse_ws_payload(raw: Any, bucket: list[Any]) -> None:
-    if isinstance(raw, bytes):
-        try:
-            text = raw.decode("utf-8", errors="ignore")
-        except Exception:
-            return
-    else:
-        text = str(raw)
-    text = text.strip()
-    if not text:
-        return
-    # يدعم Socket.IO مثل 42["fx", {...}] أو JSON مباشر
-    json_start = min(
-        (idx for idx in (text.find("{"), text.find("[")) if idx != -1),
-        default=-1,
-    )
-    if json_start == -1:
-        return
-    try:
-        payload = json.loads(text[json_start:])
-        bucket.append(payload)
-    except Exception:
-        pass
-
-
-def _extract_combined(
-    captured_json: list[Any],
-    html: str,
-    rendered_text: str,
-    markets: list[dict[str, Any]],
-    css_selector: str,
-) -> dict[str, MarketRate]:
-    found: dict[str, MarketRate] = {}
-
-    for payload in captured_json:
-        for k, v in _extract_from_json_recursive(payload, markets).items():
-            found.setdefault(k, v)
-
-    if css_selector and html:
-        soup = BeautifulSoup(html, "lxml")
-        for k, v in _extract_from_css_selector(soup, css_selector, markets).items():
-            found.setdefault(k, v)
-
-    if rendered_text:
-        for k, v in _extract_from_text_lines(rendered_text, markets).items():
-            found.setdefault(k, v)
-
-    return found
-
-
-def fetch_with_playwright(url: str, markets: list[dict[str, Any]], css_selector: str = "") -> list[MarketRate]:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        logger.warning("Playwright is not installed; skipping headless browser mode.")
-        return []
-
-    logger.info("Fetching live page with Playwright (domcontentloaded + polling): %s", url)
-    captured_json: list[Any] = []
-    html = ""
-    rendered_text = ""
-    found: dict[str, MarketRate] = {}
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
-        )
-        context = browser.new_context(
-            locale="ar-IQ",
-            user_agent=HEADERS["User-Agent"],
-            viewport={"width": 1280, "height": 900},
-        )
-        page = context.new_page()
-
-        def handle_response(response: Any) -> None:
-            try:
-                ct = response.headers.get("content-type", "")
-                if "json" in ct.lower() and response.status == 200:
-                    payload = response.json()
-                    captured_json.append(payload)
-            except Exception:
-                pass
-
-        def handle_websocket(ws: Any) -> None:
-            try:
-                ws.on("framereceived", lambda frame: _try_parse_ws_payload(frame, captured_json))
-            except Exception:
-                pass
-
-        page.on("response", handle_response)
-        page.on("websocket", handle_websocket)
-
-        try:
-            # نستخدم domcontentloaded بدلاً من networkidle لأن المواقع المباشرة تحدث كل ثوانٍ ولا تتوقف شبكتها أبداً
-            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-        except Exception as exc:
-            logger.warning("Initial domcontentloaded warning: %s; trying commit fallback.", exc)
-            page.goto(url, wait_until="commit", timeout=45_000)
-
-        # انتظار تدريجي حتى تظهر الأسعار فعلياً (بحد أقصى 30 ثانية)
-        max_attempts = 15
-        for attempt in range(1, max_attempts + 1):
-            page.wait_for_timeout(2000)
-            try:
-                rendered_text = page.inner_text("body")
-                html = page.content()
-            except Exception:
-                continue
-
-            found = _extract_combined(captured_json, html, rendered_text, markets, css_selector)
-            if len(found) >= min(2, len(markets)):
-                logger.info("Found %d market(s) on poll attempt %d; waiting briefly for remaining rates.", len(found), attempt)
-                page.wait_for_timeout(2000)
-                try:
-                    rendered_text = page.inner_text("body")
-                    html = page.content()
-                    found = _extract_combined(captured_json, html, rendered_text, markets, css_selector)
-                except Exception:
-                    pass
-                break
-
-            if found and attempt >= 6:
-                break
-
-            logger.info("Poll attempt %d/%d: captured_json=%d, found=%d", attempt, max_attempts, len(captured_json), len(found))
-
-        # حفظ تشخيص شامل عند عدم العثور على أي سعر
-        if not found and os.getenv("GITHUB_ACTIONS") == "true":
-            try:
-                with open("debug_page.html", "w", encoding="utf-8") as f:
-                    f.write((html or "")[:250_000])
-                with open("debug_text.txt", "w", encoding="utf-8") as f:
-                    f.write(
-                        f"URL: {page.url}\n"
-                        f"Title: {page.title()}\n"
-                        f"Captured JSON payloads: {len(captured_json)}\n\n"
-                        f"--- BODY TEXT ---\n{rendered_text[:50_000]}"
-                    )
-                page.screenshot(path="debug_screenshot.png", full_page=True)
-            except Exception as dbg_exc:
-                logger.warning("Failed to save debug files: %s", dbg_exc)
-
-        browser.close()
-
-    return [found[m["id"]] for m in markets if m["id"] in found]
-
-
-def scrape_dollar_rates(config: dict[str, Any]) -> list[MarketRate]:
+def scrape_dollar_rates(config: dict[str, Any]) -> tuple[list[MarketRate], str, str]:
+    """
+    يعيد (قائمة الأسعار، اسم المصدر المستخدم، رابط المصدر المستخدم).
+    """
     source_url = (os.getenv("SOURCE_URL") or config["source_url"]).strip()
+    iraqsm_api_url = (config.get("iraqsm_api_url") or "https://iraqsm.com/api/v1/fx").strip()
+    iraqsm_api_key = (os.getenv("IRAQSM_API_KEY") or "").strip()
     custom_api_url = (os.getenv("CUSTOM_API_URL") or config.get("custom_api_url") or "").strip()
+    fallback_url = (config.get("fallback_url") or "https://pashadollar.com/dollar").strip()
     css_selector = (config.get("css_selector") or "").strip()
-    mode = config.get("scraper_mode", "smart")
     enabled_markets = [m for m in config.get("markets", []) if m.get("enabled", True)]
 
     if not enabled_markets:
         raise ValueError("لا توجد أي أسواق مفعّلة في bot/config.json.")
 
+    # 1. واجهة iraqsm.com الرسمية (تعمل بدون Cloudflare عند توفير IRAQSM_API_KEY)
+    if iraqsm_api_key:
+        try:
+            rates = fetch_from_iraqsm_api(iraqsm_api_url, iraqsm_api_key, enabled_markets)
+            if rates:
+                return rates, "iraqsm.com (API الرسمي)", source_url
+        except Exception as exc:
+            logger.warning("iraqsm.com API failed: %s", exc)
+
+    # 2. رابط API مخصص
     if custom_api_url:
         try:
             rates = fetch_from_api(custom_api_url, enabled_markets)
             if rates:
-                return rates
+                return rates, custom_api_url, source_url
         except Exception as exc:
-            logger.warning("Direct API fetch failed: %s", exc)
-            if mode == "api":
-                raise
+            logger.warning("Custom API fetch failed: %s", exc)
 
-    if mode in ("http", "smart"):
+    # 3. محاولة السحب المباشر من المصدر الأساسي (مع اكتشاف فوري لـ Cloudflare)
+    try:
+        rates = fetch_from_http(source_url, enabled_markets, css_selector)
+        if len(rates) >= min(2, len(enabled_markets)):
+            return rates, "iraqsm.com", source_url
+    except Exception as exc:
+        logger.warning("Primary source fetch skipped: %s", exc)
+
+    # 4. المصدر الاحتياطي المباشر بدون Cloudflare (جميع المحافظات + السعر الرسمي)
+    if fallback_url:
         try:
-            rates = fetch_from_http(source_url, enabled_markets, css_selector)
-            if len(rates) >= min(2, len(enabled_markets)):
-                return rates
-            logger.info("HTTP returned %d market(s); falling back to Playwright.", len(rates))
+            rates = fetch_from_http(fallback_url, enabled_markets)
+            if rates:
+                logger.info("Successfully extracted %d market(s) from fallback source %s", len(rates), fallback_url)
+                return rates, "pashadollar.com (مباشر)", fallback_url
         except Exception as exc:
-            logger.warning("HTTP fetch failed: %s", exc)
-            if mode == "http":
-                raise
-
-    if mode == "smart":
-        rates = fetch_with_playwright(source_url, enabled_markets, css_selector)
-        if rates:
-            return rates
+            logger.warning("Fallback source failed: %s", exc)
 
     raise RuntimeError(
-        f"تعذر استخراج أسعار الدولار من {source_url}. "
-        "يرجى التحقق من ملفات التشخيص (scraper-debug) في تبويب Actions."
+        "تعذر جلب الأسعار من المصدر الأساسي (محمي بـ Cloudflare) ومن المصدر الاحتياطي. "
+        "يمكنك إضافة مفتاح مجاني من iraqsm.com/developers باسم IRAQSM_API_KEY في GitHub Secrets."
     )

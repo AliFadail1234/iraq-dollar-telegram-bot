@@ -17,7 +17,7 @@ jobs:
   publish-rates:
     name: جلب الأسعار وإرسال النشرة
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
 
     steps:
       - name: سحب ملفات المستودع
@@ -35,23 +35,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r bot/requirements.txt
 
-      - name: حفظ نسخة مؤقتة لمتصفح Playwright
-        id: playwright-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('bot/requirements.txt') }}
-
-      - name: تثبيت متصفح Chromium لقراءة التحديثات المباشرة
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: |
-          playwright install chromium
-          playwright install-deps chromium
-
-      - name: تثبيت مكتبات النظام لمتصفح Chromium
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: playwright install-deps chromium
-
       - name: استعادة آخر نشرة أسعار للمقارنة
         uses: actions/cache/restore@v4
         with:
@@ -64,6 +47,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          IRAQSM_API_KEY: ${{ secrets.IRAQSM_API_KEY }}
           SOURCE_URL: ${{ secrets.CUSTOM_SOURCE_URL }}
           CUSTOM_API_URL: ${{ secrets.CUSTOM_API_URL }}
           DRY_RUN: "false"
@@ -75,15 +59,3 @@ jobs:
         with:
           path: bot/state/last_rates.json
           key: dollar-rates-state-${{ github.run_id }}
-
-      - name: رفع ملفات التشخيص عند تعذر الاستخراج
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: scraper-debug
-          path: |
-            debug_page.html
-            debug_text.txt
-            debug_screenshot.png
-          if-no-files-found: ignore
-          retention-days: 3

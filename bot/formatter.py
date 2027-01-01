@@ -70,6 +70,8 @@ def format_telegram_message(
     rates: list[MarketRate],
     config: dict[str, Any],
     previous_rates: dict[str, dict[str, Any]] | None = None,
+    source_label: str | None = None,
+    source_link: str | None = None,
 ) -> tuple[str, bool]:
     tz_name = config.get("timezone", "Asia/Baghdad")
     now = datetime.now(ZoneInfo(tz_name))
@@ -111,10 +113,12 @@ def format_telegram_message(
     else:
         change_summary = ""
 
-    source_url = config.get("source_url", "https://iraqsm.com/fx?hl=ar-SA")
-    footer_text = html.escape(config.get("message_footer", ""))
+    resolved_url = source_link or config.get("source_url", "https://iraqsm.com/fx?hl=ar-SA")
+    resolved_label = source_label or "المصدر"
+    base_footer = config.get("message_footer", "الأسعار لكل 100 دولار أمريكي")
+    footer_text = html.escape(f"{base_footer} · {resolved_label}")
     if show_source_link:
-        footer_text = f'{footer_text}\n<a href="{html.escape(source_url)}">عرض الأسعار المباشرة</a>'.strip()
+        footer_text = f'{footer_text}\n<a href="{html.escape(resolved_url)}">عرض الأسعار المباشرة</a>'.strip()
 
     template = config.get(
         "message_template",
@@ -129,7 +133,7 @@ def format_telegram_message(
         .replace("{rates_block}", rates_block)
         .replace("{change_summary}", change_summary)
         .replace("{footer}", footer_text)
-        .replace("{source_url}", html.escape(source_url))
+        .replace("{source_url}", html.escape(resolved_url))
     )
 
     while "\n\n\n" in message:
