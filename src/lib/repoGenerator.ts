@@ -482,19 +482,74 @@ def fetch_from_http(url: str, markets: list[dict[str, Any]], css_selector: str =
     return [found[m["id"]] for m in markets if m["id"] in found]
 
 
+def _try_parse_ws_payload(raw: Any, bucket: list[Any]) -> None:
+    if isinstance(raw, bytes):
+        try:
+            text = raw.decode("utf-8", errors="ignore")
+        except Exception:
+            return
+    else:
+        text = str(raw)
+    text = text.strip()
+    if not text:
+        return
+    json_start = min(
+        (idx for idx in (text.find("{"), text.find("[")) if idx != -1),
+        default=-1,
+    )
+    if json_start == -1:
+        return
+    try:
+        payload = json.loads(text[json_start:])
+        bucket.append(payload)
+    except Exception:
+        pass
+
+
+def _extract_combined(
+    captured_json: list[Any],
+    html: str,
+    rendered_text: str,
+    markets: list[dict[str, Any]],
+    css_selector: str,
+) -> dict[str, MarketRate]:
+    found: dict[str, MarketRate] = {}
+
+    for payload in captured_json:
+        for k, v in _extract_from_json_recursive(payload, markets).items():
+            found.setdefault(k, v)
+
+    if css_selector and html:
+        soup = BeautifulSoup(html, "lxml")
+        for k, v in _extract_from_css_selector(soup, css_selector, markets).items():
+            found.setdefault(k, v)
+
+    if rendered_text:
+        for k, v in _extract_from_text_lines(rendered_text, markets).items():
+            found.setdefault(k, v)
+
+    return found
+
+
 def fetch_with_playwright(url: str, markets: list[dict[str, Any]], css_selector: str = "") -> list[MarketRate]:
-    """يستخدم Chromium بدون واجهة لالتقاط الأسعار المحدثة عبر JavaScript و XHR."""
+    """يستخدم Chromium بدون واجهة مع domcontentloaded + فحص تدريجي + التقاط WebSocket/XHR."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         logger.warning("Playwright is not installed; skipping headless browser mode.")
         return []
 
-    logger.info("Fetching dynamic page with Playwright: %s", url)
+    logger.info("Fetching live page with Playwright (domcontentloaded + polling): %s", url)
     captured_json: list[Any] = []
+    html = ""
+    rendered_text = ""
+    found: dict[str, MarketRate] = {}
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+        )
         context = browser.new_context(
             locale="ar-IQ",
             user_agent=HEADERS["User-Agent"],
@@ -511,36 +566,49 @@ def fetch_with_playwright(url: str, markets: list[dict[str, Any]], css_selector:
             except Exception:
                 pass
 
+        def handle_websocket(ws: Any) -> None:
+            try:
+                ws.on("framereceived", lambda frame: _try_parse_ws_payload(frame, captured_json))
+            except Exception:
+                pass
+
         page.on("response", handle_response)
-        page.goto(url, wait_until="networkidle", timeout=45_000)
-        # ننتظر قليلاً لتمكين التحديثات الحية عبر WebSocket أو setInterval من الظهور
-        page.wait_for_timeout(4500)
+        page.on("websocket", handle_websocket)
 
-        html = page.content()
-        rendered_text = page.inner_text("body")
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        except Exception as exc:
+            logger.warning("Initial domcontentloaded warning: %s; trying commit fallback.", exc)
+            page.goto(url, wait_until="commit", timeout=45_000)
+
+        max_attempts = 15
+        for attempt in range(1, max_attempts + 1):
+            page.wait_for_timeout(2000)
+            try:
+                rendered_text = page.inner_text("body")
+                html = page.content()
+            except Exception:
+                continue
+
+            found = _extract_combined(captured_json, html, rendered_text, markets, css_selector)
+            if len(found) >= min(2, len(markets)):
+                page.wait_for_timeout(2000)
+                try:
+                    rendered_text = page.inner_text("body")
+                    html = page.content()
+                    found = _extract_combined(captured_json, html, rendered_text, markets, css_selector)
+                except Exception:
+                    pass
+                break
+
+            if found and attempt >= 6:
+                break
+
+        if not found and os.getenv("GITHUB_ACTIONS") == "true":
+            with open("debug_page.html", "w", encoding="utf-8") as f:
+                f.write((html or "")[:200_000])
+
         browser.close()
-
-    found: dict[str, MarketRate] = {}
-
-    # 1. أفضل دقة: JSON APIs التي تم التقاطها أثناء تحميل الصفحة
-    for payload in captured_json:
-        for k, v in _extract_from_json_recursive(payload, markets).items():
-            found.setdefault(k, v)
-
-    # 2. المحدد المخصص (إن وُجد)
-    soup = BeautifulSoup(html, "lxml")
-    if css_selector:
-        for k, v in _extract_from_css_selector(soup, css_selector, markets).items():
-            found.setdefault(k, v)
-
-    # 3. النص المرئي الكامل بعد تنفيذ JavaScript
-    for k, v in _extract_from_text_lines(rendered_text, markets).items():
-        found.setdefault(k, v)
-
-    # حفظ نسخة تشخيصية عند عدم العثور على أي سعر
-    if not found and os.getenv("GITHUB_ACTIONS") == "true":
-        with open("debug_page.html", "w", encoding="utf-8") as f:
-            f.write(html[:200_000])
 
     return [found[m["id"]] for m in markets if m["id"] in found]
 

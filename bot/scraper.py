@@ -221,6 +221,56 @@ def fetch_from_http(url: str, markets: list[dict[str, Any]], css_selector: str =
     return [found[m["id"]] for m in markets if m["id"] in found]
 
 
+def _try_parse_ws_payload(raw: Any, bucket: list[Any]) -> None:
+    if isinstance(raw, bytes):
+        try:
+            text = raw.decode("utf-8", errors="ignore")
+        except Exception:
+            return
+    else:
+        text = str(raw)
+    text = text.strip()
+    if not text:
+        return
+    # يدعم Socket.IO مثل 42["fx", {...}] أو JSON مباشر
+    json_start = min(
+        (idx for idx in (text.find("{"), text.find("[")) if idx != -1),
+        default=-1,
+    )
+    if json_start == -1:
+        return
+    try:
+        payload = json.loads(text[json_start:])
+        bucket.append(payload)
+    except Exception:
+        pass
+
+
+def _extract_combined(
+    captured_json: list[Any],
+    html: str,
+    rendered_text: str,
+    markets: list[dict[str, Any]],
+    css_selector: str,
+) -> dict[str, MarketRate]:
+    found: dict[str, MarketRate] = {}
+
+    for payload in captured_json:
+        for k, v in _extract_from_json_recursive(payload, markets).items():
+            found.setdefault(k, v)
+
+    if css_selector and html:
+        soup = BeautifulSoup(html, "lxml")
+        for k, v in _extract_from_css_selector(soup, css_selector, markets).items():
+            found.setdefault(k, v)
+
+    if rendered_text:
+        for k, v in _extract_from_text_lines(rendered_text, markets).items():
+            found.setdefault(k, v)
+
+    return found
+
+
 def fetch_with_playwright(url: str, markets: list[dict[str, Any]], css_selector: str = "") -> list[MarketRate]:
     try:
         from playwright.sync_api import sync_playwright
@@ -228,11 +278,17 @@ def fetch_with_playwright(url: str, markets: list[dict[str, Any]], css_selector:
         logger.warning("Playwright is not installed; skipping headless browser mode.")
         return []
 
-    logger.info("Fetching dynamic page with Playwright: %s", url)
+    logger.info("Fetching live page with Playwright (domcontentloaded + polling): %s", url)
     captured_json: list[Any] = []
+    html = ""
+    rendered_text = ""
+    found: dict[str, MarketRate] = {}
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+        )
         context = browser.new_context(
             locale="ar-IQ",
             user_agent=HEADERS["User-Agent"],
@@ -249,31 +305,64 @@ def fetch_with_playwright(url: str, markets: list[dict[str, Any]], css_selector:
             except Exception:
                 pass
 
+        def handle_websocket(ws: Any) -> None:
+            try:
+                ws.on("framereceived", lambda frame: _try_parse_ws_payload(frame, captured_json))
+            except Exception:
+                pass
+
         page.on("response", handle_response)
-        page.goto(url, wait_until="networkidle", timeout=45_000)
-        page.wait_for_timeout(5000)
+        page.on("websocket", handle_websocket)
 
-        html = page.content()
-        rendered_text = page.inner_text("body")
+        try:
+            # نستخدم domcontentloaded بدلاً من networkidle لأن المواقع المباشرة تحدث كل ثوانٍ ولا تتوقف شبكتها أبداً
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        except Exception as exc:
+            logger.warning("Initial domcontentloaded warning: %s; trying commit fallback.", exc)
+            page.goto(url, wait_until="commit", timeout=45_000)
 
-        found: dict[str, MarketRate] = {}
+        # انتظار تدريجي حتى تظهر الأسعار فعلياً (بحد أقصى 30 ثانية)
+        max_attempts = 15
+        for attempt in range(1, max_attempts + 1):
+            page.wait_for_timeout(2000)
+            try:
+                rendered_text = page.inner_text("body")
+                html = page.content()
+            except Exception:
+                continue
 
-        for payload in captured_json:
-            for k, v in _extract_from_json_recursive(payload, markets).items():
-                found.setdefault(k, v)
+            found = _extract_combined(captured_json, html, rendered_text, markets, css_selector)
+            if len(found) >= min(2, len(markets)):
+                logger.info("Found %d market(s) on poll attempt %d; waiting briefly for remaining rates.", len(found), attempt)
+                page.wait_for_timeout(2000)
+                try:
+                    rendered_text = page.inner_text("body")
+                    html = page.content()
+                    found = _extract_combined(captured_json, html, rendered_text, markets, css_selector)
+                except Exception:
+                    pass
+                break
 
-        soup = BeautifulSoup(html, "lxml")
-        if css_selector:
-            for k, v in _extract_from_css_selector(soup, css_selector, markets).items():
-                found.setdefault(k, v)
+            if found and attempt >= 6:
+                break
 
-        for k, v in _extract_from_text_lines(rendered_text, markets).items():
-            found.setdefault(k, v)
+            logger.info("Poll attempt %d/%d: captured_json=%d, found=%d", attempt, max_attempts, len(captured_json), len(found))
 
+        # حفظ تشخيص شامل عند عدم العثور على أي سعر
         if not found and os.getenv("GITHUB_ACTIONS") == "true":
-            with open("debug_page.html", "w", encoding="utf-8") as f:
-                f.write(html[:250_000])
-            page.screenshot(path="debug_screenshot.png", full_page=True)
+            try:
+                with open("debug_page.html", "w", encoding="utf-8") as f:
+                    f.write((html or "")[:250_000])
+                with open("debug_text.txt", "w", encoding="utf-8") as f:
+                    f.write(
+                        f"URL: {page.url}\n"
+                        f"Title: {page.title()}\n"
+                        f"Captured JSON payloads: {len(captured_json)}\n\n"
+                        f"--- BODY TEXT ---\n{rendered_text[:50_000]}"
+                    )
+                page.screenshot(path="debug_screenshot.png", full_page=True)
+            except Exception as dbg_exc:
+                logger.warning("Failed to save debug files: %s", dbg_exc)
 
         browser.close()
 

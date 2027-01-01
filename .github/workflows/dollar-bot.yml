@@ -83,6 +83,7 @@ jobs:
           name: scraper-debug
           path: |
             debug_page.html
+            debug_text.txt
             debug_screenshot.png
           if-no-files-found: ignore
           retention-days: 3
