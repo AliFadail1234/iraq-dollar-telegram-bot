@@ -1,0 +1,6 @@
+{
+  "name": "مرصد الدولار — مولّد بوت تليجرام و GitHub Actions",
+  "description": "منصة عربية لإنشاء وتحميل مستودع GitHub Action كامل مرتبط ببوت تليجرام لنشر أسعار صرف الدولار يومياً الساعة 9:00 صباحاً و 7:00 مساءً من موقع iraqsm.com/fx.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
