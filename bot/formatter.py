@@ -50,9 +50,7 @@ def format_arabic_time(now: datetime) -> str:
 
 
 def format_arabic_date(now: datetime) -> str:
-    day_name = ARABIC_DAYS[now.weekday()]
-    month_name = ARABIC_MONTHS[now.month]
-    return f"{day_name} | {now.day} {month_name} {now.year}"
+    return f"{now.year}/{now.month}/{now.day}"
 
 
 def build_change_arrow(current: int | None, previous: int | None) -> str:

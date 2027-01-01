@@ -8,7 +8,7 @@ export function renderPreviewMessage(
   const localTime = period === 'morning' ? config.morningTime : config.eveningTime;
   const periodLabel = period === 'morning' ? 'التحديث الصباحي' : 'التحديث المسائي';
   const formattedTime = formatArabic12Hour(localTime);
-  const sampleDate = 'الجمعة | 1 يناير 2027';
+  const sampleDate = '2027/1/2';
 
   const enabledMarkets = config.markets.filter((m) => m.enabled);
   const officialMarket = enabledMarkets.find((m) => m.isOfficial);
