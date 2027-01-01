@@ -76,7 +76,7 @@ export const TIMEZONES: TimezoneOption[] = [
 export const DEFAULT_MARKETS: MarketOption[] = [
   {
     id: 'baghdad',
-    label: 'بغداد – بورصة الكفاح',
+    label: 'بغداد',
     keywords: ['بغداد', 'الكفاح', 'الحارثية', 'baghdad', 'kifah', 'alkifah'],
     enabled: true,
     sampleBuy: '168,350',
